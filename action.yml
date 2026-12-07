@@ -10,7 +10,7 @@ inputs:
     description: 'Path to the UTF-8 text file to certify (max 5 MB). A JSON manifest works well.'
     required: true
   api-key:
-    description: 'Optional CertifiedData API key, sent as a Bearer token. Store it as a repository secret. Not needed for the free notarizations.'
+    description: 'CertifiedData API key from a free account (3 free notarizations after email verification). Pass secrets.CERTIFIEDDATA_API_KEY. Without a key, calls are anonymous and limited per network, and GitHub runners share networks.'
     required: false
     default: ''
   api-url:

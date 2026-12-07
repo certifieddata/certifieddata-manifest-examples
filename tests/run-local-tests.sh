@@ -4,7 +4,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 PORT="${PORT:-8787}"
 W="$(mktemp -d)"
-export MOCK_LOG="$W/last.json" RUNNER_TEMP="$W"
+export MOCK_LOG="$W/last.json" RUNNER_TEMP="$W" CD_RETRY_SLEEP=0
 python3 tests/mock_server.py "$PORT" & SRV=$!
 trap 'kill $SRV 2>/dev/null; rm -rf "$W"' EXIT
 for i in $(seq 1 30); do curl -s -o /dev/null "http://127.0.0.1:$PORT/" && break; sleep 0.2; done
@@ -73,6 +73,23 @@ check "network error: fails" "$RC" 1
 check "network error: status" "$(getout status)" error
 run "$W/ok.json" CD_API_URL="http://example.com"
 check "non-https api-url rejected" "$RC" 1
+
+run "$W/ok.json" CD_API_KEY=badkey
+check "401: fails" "$RC" 1
+check "401: mentions key secret" "$(grep -c 'CERTIFIEDDATA_API_KEY' "$W/stdout")" 1
+echo ANONPAY > "$W/ap.txt"; run "$W/ap.txt"
+check "402 anonymous: fails" "$RC" 1
+check "402 anonymous: explains api-key" "$(grep -c 'secrets.CERTIFIEDDATA_API_KEY' "$W/stdout")" 1
+echo UNVERIFIED > "$W/uv.txt"; run "$W/uv.txt"
+check "403 unverified: fails" "$RC" 1
+check "403 unverified: says verify email" "$(grep -c 'Verify your CertifiedData account email' "$W/stdout")" 1
+echo INPROGRESS > "$W/ip.txt"; run "$W/ip.txt"
+check "409: retried then fails" "$RC" 1
+echo RATE > "$W/r.txt"; run "$W/r.txt"
+check "429: fails" "$RC" 1
+check "429: shows retry" "$(grep -c 'retry in 42s' "$W/stdout")" 1
+run "$W/ok.json" GITHUB_REPOSITORY=acme/widgets
+check "repo header sent" "$(jq -r .repo "$MOCK_LOG")" acme/widgets
 
 echo; echo "passed=$pass failed=$failn"
 [ "$failn" -eq 0 ]

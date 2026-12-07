@@ -3,7 +3,9 @@
 
 Behavior is chosen by a marker inside the submitted content:
   PAYWALL -> 402 notary_paywall      SERVER_ERROR -> 500      TOO_LARGE -> 413
-  BAD     -> 400 content_required    anything else -> 200 cert.v2-shaped response
+  BAD     -> 400 content_required    ANONPAY -> 402 anonymous_limit_reached
+  UNVERIFIED -> 403 email_unverified INPROGRESS -> 409   RATE -> 429
+  Authorization "Bearer badkey" -> 401   anything else -> 200 cert.v2-shaped response
 The last request (headers + body) is written to the path in MOCK_LOG.
 """
 import hashlib, json, os, sys, uuid
@@ -30,10 +32,17 @@ class H(BaseHTTPRequestHandler):
             return self._send(400, {"error": "content_required"})
         with open(LOG, "w") as f:
             json.dump({"path": self.path, "authorization": self.headers.get("Authorization"),
+                       "repo": self.headers.get("X-CertifiedData-Repo"),
                        "content_type": self.headers.get("Content-Type"), "body": body}, f)
         if self.path != "/api/notary/certify":
             return self._send(404, {"error": "not_found"})
         c = body.get("content", "")
+        if self.headers.get("Authorization") == "Bearer badkey":
+            return self._send(401, {"error": "invalid_api_key", "message": "The API key or session is not valid."})
+        if "ANONPAY" in c: return self._send(402, {"error": "anonymous_limit_reached", "message": "Anonymous notarizations from this network are used up."})
+        if "UNVERIFIED" in c: return self._send(403, {"error": "email_unverified", "message": "Verify your account email."})
+        if "INPROGRESS" in c: return self._send(409, {"error": "duplicate_in_progress", "message": "retry"})
+        if "RATE" in c: return self._send(429, {"error": "rate_limited", "message": "slow down", "retry_after_seconds": 42})
         if not c or "BAD" in c: return self._send(400, {"error": "content_required", "message": "Request body must include a non-empty 'content' string."})
         if "PAYWALL" in c: return self._send(402, {"error": "notary_paywall", "message": "Your free notarizations have been used.", "checkout_url": "/api/notary/checkout", "upgrade_url": "/notary"})
         if "SERVER_ERROR" in c: return self._send(500, {"error": "notary_issuance_failed", "message": "Could not issue a notary certificate. Please try again."})

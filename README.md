@@ -8,15 +8,24 @@ Notarize a file in CI and get a signed certificate with a public verify URL.
   id: certify
   with:
     file: manifest.json
+    api-key: ${{ secrets.CERTIFIEDDATA_API_KEY }}
 - run: echo "Verify at ${{ steps.certify.outputs.verify-url }}"
 ```
+
+### Get an API key (free)
+
+1. Create an account at [certifieddata.io](https://certifieddata.io) and verify your email.
+2. Open [Dashboard → API Keys](https://certifieddata.io/dashboard/cdp/api-keys) and create a key.
+3. In your repository, go to **Settings → Secrets and variables → Actions → New repository secret**, name it `CERTIFIEDDATA_API_KEY`, and paste the key.
+
+A verified free account includes 3 notarizations. Without a key, calls are anonymous and limited to a few per network per month. GitHub-hosted runners share networks, so anonymous CI runs hit that limit quickly.
 
 ## Inputs
 
 | Input | Required | Default | Description |
 |---|---|---|---|
 | `file` | yes | | Path to a UTF-8 text file, up to 5 MB. A JSON manifest of your build or dataset works well. |
-| `api-key` | no | | Sent as `Authorization: Bearer`. Store it as a repository secret. Not needed to try the free notarizations (see Quota). |
+| `api-key` | recommended | | Account API key, sent as `Authorization: Bearer`. Use `${{ secrets.CERTIFIEDDATA_API_KEY }}`. A verified free account gets 3 free notarizations. |
 | `api-url` | no | `https://certifieddata.io` | Override for testing only. |
 | `filename` | no | the file's name | Artifact name recorded on the certificate. |
 | `fail-on-paywall` | no | `true` | When the free notarizations are used up, fail the step. Set `false` to emit a warning and continue. |
@@ -32,11 +41,13 @@ Notarize a file in CI and get a signed certificate with a public verify URL.
 
 ## What the Action does
 
-It runs `POST https://certifieddata.io/api/notary/certify` with your file's text as JSON (`content`, `filename`) using `curl` and `jq`. It uses no third-party actions and needs no secrets for the free notarizations.
+It runs `POST https://certifieddata.io/api/notary/certify` with your file's text as JSON (`content`, `filename`) using `curl` and `jq`, and sends your `GITHUB_REPOSITORY` as `X-CertifiedData-Repo` so the service can apply per-repository limits. It uses no third-party actions.
 
 Failures are explicit:
 
-* **Free notarizations used up (HTTP 402):** a clear error, or a warning with `fail-on-paywall: 'false'`, linking to [certifieddata.io/pricing](https://certifieddata.io/pricing).
+* **Free notarizations used up (HTTP 402):** a clear error, or a warning with `fail-on-paywall: 'false'`, linking to [certifieddata.io/pricing](https://certifieddata.io/pricing). For anonymous calls, the message explains how to add an API key.
+* **Bad or revoked API key (HTTP 401), unverified email (HTTP 403), rate limits (HTTP 429):** the step fails with what to fix.
+* **Same file again:** certifying identical content within 24 hours returns the existing certificate and uses no quota.
 * **File over 5 MB, empty, missing or not valid UTF-8:** rejected before anything is sent. For binaries, certify a manifest that lists their SHA-256 hashes (see `examples/`).
 * **Network or server errors:** the step fails with the HTTP status and message. Only failed connections are retried, so a retry never issues a second certificate.
 
@@ -53,7 +64,7 @@ Current public pricing is on [certifieddata.io/pricing](https://certifieddata.io
 | Implementation Sprint | $12,500 fixed fee (about 30 days, one workflow) |
 | Evidence Ledger | $499 per month |
 
-The hosted service counts free notarizations per session for anonymous calls, and per account for signed-in users. A workflow run starts a new anonymous session and shares it across Action steps in the same job. Heavy or recurring use should move to paid notarizations.
+Quota belongs to your account, not to a cookie or a key: 3 free notarizations per verified account, then paid credits. Anonymous calls (no key) are limited to 3 per network per 30 days, plus a small global daily cap. Requests are also rate limited per network, per account and per repository (10 per minute each).
 
 ## Example workflow
 
