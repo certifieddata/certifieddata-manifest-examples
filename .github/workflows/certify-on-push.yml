@@ -1,76 +1,67 @@
-name: Certify release artifacts
+name: Certify release manifest
 
+# Example: build a small manifest for a release and notarize it with the
+# CertifiedData Action. The certificate binds the manifest's exact bytes,
+# so anyone can check later that it was not altered.
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
+  # Uncomment to certify a manifest for every release tag:
+  # push:
+  #   tags: ["v*"]
 
 jobs:
   certify:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@v4
 
       - name: Build release artifacts
-        id: build
         run: |
           mkdir -p dist
           # replace with your real build step
-          echo "dummy release artifact" > dist/release.txt
+          echo "release artifact" > dist/release.txt
 
-      - name: Compute SHA-256 hashes
-        id: hashes
+      - name: Write manifest
         run: |
           hash=$(sha256sum dist/release.txt | awk '{print $1}')
-          echo "release_hash=sha256:$hash" >> "$GITHUB_OUTPUT"
-          echo "release_size=$(stat -c%s dist/release.txt)" >> "$GITHUB_OUTPUT"
-
-      - name: Build manifest
-        run: |
-          cat > manifest.json <<EOF
+          cat > manifest.json <<JSON
           {
             "manifest_version": "1.0",
             "issued_at": "$(date -u +'%Y-%m-%dT%H:%M:%SZ')",
-            "issuer": {
-              "name": "${{ github.repository }}",
-              "environment": "ci"
-            },
-            "correlation_id": "${{ github.run_id }}",
+            "issuer": { "name": "${GITHUB_REPOSITORY}", "environment": "ci" },
+            "correlation_id": "${GITHUB_RUN_ID}",
             "artifacts": [
               {
                 "artifact_type": "bundle",
-                "name": "${{ github.ref_name }}",
-                "content_hash": "${{ steps.hashes.outputs.release_hash }}",
-                "content_size_bytes": ${{ steps.hashes.outputs.release_size }},
+                "name": "${GITHUB_REF_NAME}",
+                "content_hash": "sha256:${hash}",
                 "source_references": [
-                  { "kind": "other", "id": "github://${{ github.repository }}@${{ github.sha }}" }
-                ],
-                "generation_metadata": {
-                  "ci": "github-actions",
-                  "run_id": "${{ github.run_id }}",
-                  "workflow": "${{ github.workflow }}"
-                }
+                  { "kind": "other", "id": "github://${GITHUB_REPOSITORY}@${GITHUB_SHA}" }
+                ]
               }
             ]
           }
-          EOF
-          cat manifest.json
+          JSON
+          jq . manifest.json
 
-      - name: Submit to CertifiedData
-        env:
-          CERTIFIEDDATA_API_KEY: ${{ secrets.CERTIFIEDDATA_API_KEY }}
-        run: |
-          curl -sS -X POST https://certifieddata.io/api/manifest/certify \
-            -H "Content-Type: application/json" \
-            -H "Authorization: Bearer $CERTIFIEDDATA_API_KEY" \
-            --data-binary @manifest.json \
-            --fail-with-body > certificates.json
-          cat certificates.json
-
-      - name: Upload certificate bundle
-        uses: actions/upload-artifact@v4
+      - name: Certify the manifest
+        id: certify
+        uses: certifieddata/certifieddata-manifest-examples@v1
         with:
-          name: certifieddata-certificates
-          path: certificates.json
+          file: manifest.json
+          # Optional: store a key as a repository secret.
+          # api-key: ${{ secrets.CERTIFIEDDATA_API_KEY }}
+          # Free notarizations used up? Warn instead of failing the release:
+          # fail-on-paywall: 'false'
+
+      - name: Show the verify URL
+        run: |
+          echo "Certificate: ${{ steps.certify.outputs.certificate-id }}"
+          echo "Verify:      ${{ steps.certify.outputs.verify-url }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-manifest
+          path: manifest.json

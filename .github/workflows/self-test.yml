@@ -1,0 +1,90 @@
+name: Self-test
+
+# Runs on pull requests and manual dispatch only, to keep live quota use low:
+#   - "offline" uses a local mock of the API and no real quota at all.
+#   - "live" makes exactly ONE real call to certifieddata.io per run, with no API key.
+#     Anonymous calls are counted per session, not against any account, and each run
+#     starts a fresh session. Push events do not run this workflow.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shell tests against the mock API
+        run: bash tests/run-local-tests.sh
+      - name: Start mock API
+        run: |
+          MOCK_LOG="$RUNNER_TEMP/mock.json" python3 tests/mock_server.py 8788 &
+          for i in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:8788/ && break; sleep 0.2; done
+      - name: Action issues a certificate (mock)
+        id: ok
+        uses: ./
+        with:
+          file: tests/fixtures/hello.json
+          api-url: http://127.0.0.1:8788
+      - name: Check outputs (mock)
+        run: |
+          test -n "${{ steps.ok.outputs.certificate-id }}"
+          test "${{ steps.ok.outputs.status }}" = certified
+          case "${{ steps.ok.outputs.verify-url }}" in https://certifieddata.io/verify/*) ;; *) exit 1 ;; esac
+      - name: Paywall with fail-on-paywall=false only warns
+        id: soft
+        uses: ./
+        with:
+          file: tests/fixtures/paywall.txt
+          api-url: http://127.0.0.1:8788
+          fail-on-paywall: 'false'
+      - name: Check soft paywall outputs
+        run: |
+          test "${{ steps.soft.outputs.status }}" = paywall
+          test -z "${{ steps.soft.outputs.certificate-id }}"
+      - name: Paywall with default settings fails the step
+        id: hard
+        continue-on-error: true
+        uses: ./
+        with:
+          file: tests/fixtures/paywall.txt
+          api-url: http://127.0.0.1:8788
+      - name: Check hard paywall failed
+        run: test "${{ steps.hard.outcome }}" = failure
+
+  live:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build a unique fixture
+        run: |
+          printf '{"repository":"%s","run_id":"%s","sha":"%s","purpose":"action self-test"}\n' \
+            "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_SHA" > "$RUNNER_TEMP/selftest.json"
+      - name: Certify against certifieddata.io
+        id: certify
+        uses: ./
+        with:
+          file: ${{ runner.temp }}/selftest.json
+          filename: self-test.json
+      - name: Check outputs and verify page
+        env:
+          CERT_ID: ${{ steps.certify.outputs.certificate-id }}
+          VERIFY_URL: ${{ steps.certify.outputs.verify-url }}
+          STATUS: ${{ steps.certify.outputs.status }}
+        run: |
+          echo "certificate-id: $CERT_ID"
+          echo "verify-url:     $VERIFY_URL"
+          test "$STATUS" = certified
+          echo "$CERT_ID" | grep -Eq '^[0-9a-f-]{36}$'
+          test "$VERIFY_URL" = "https://certifieddata.io/verify/$CERT_ID"
+          code=$(curl -s -o /dev/null -w '%{http_code}' -A 'Mozilla/5.0' "$VERIFY_URL")
+          echo "verify page HTTP $code"
+          test "$code" = 200
+          {
+            echo "### Self-test result"
+            echo "- certificate-id: \`$CERT_ID\`"
+            echo "- verify-url: $VERIFY_URL"
+          } >> "$GITHUB_STEP_SUMMARY"

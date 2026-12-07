@@ -1,0 +1,54 @@
+name: 'CertifiedData Certify'
+description: 'Notarize a text file or manifest with an Ed25519-signed CertifiedData certificate and get a public verify URL.'
+author: 'CertifiedData'
+branding:
+  icon: 'shield'
+  color: 'blue'
+
+inputs:
+  file:
+    description: 'Path to the UTF-8 text file to certify (max 5 MB). A JSON manifest works well.'
+    required: true
+  api-key:
+    description: 'Optional CertifiedData API key, sent as a Bearer token. Store it as a repository secret. Not needed for the free notarizations.'
+    required: false
+    default: ''
+  api-url:
+    description: 'Base URL of the CertifiedData API. Override only for testing.'
+    required: false
+    default: 'https://certifieddata.io'
+  filename:
+    description: 'Artifact name recorded on the certificate. Defaults to the file name.'
+    required: false
+    default: ''
+  fail-on-paywall:
+    description: 'Fail the step when the free notarizations are used up (HTTP 402). Set to false to only emit a warning.'
+    required: false
+    default: 'true'
+
+outputs:
+  certificate-id:
+    description: 'ID of the issued certificate. Empty when no certificate was issued.'
+    value: ${{ steps.certify.outputs.certificate-id }}
+  verify-url:
+    description: 'Public URL where anyone can verify the certificate.'
+    value: ${{ steps.certify.outputs.verify-url }}
+  artifact-hash:
+    description: 'SHA-256 of the certified content, as returned by the service (sha256:<hex>).'
+    value: ${{ steps.certify.outputs.artifact-hash }}
+  status:
+    description: 'certified, paywall, or error.'
+    value: ${{ steps.certify.outputs.status }}
+
+runs:
+  using: 'composite'
+  steps:
+    - id: certify
+      shell: bash
+      env:
+        CD_FILE: ${{ inputs.file }}
+        CD_API_KEY: ${{ inputs.api-key }}
+        CD_API_URL: ${{ inputs.api-url }}
+        CD_FILENAME: ${{ inputs.filename }}
+        CD_FAIL_ON_PAYWALL: ${{ inputs.fail-on-paywall }}
+      run: bash "${{ github.action_path }}/scripts/certify.sh"
