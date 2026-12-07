@@ -2,9 +2,10 @@ name: Self-test
 
 # Runs on pull requests and manual dispatch only, to keep live quota use low:
 #   - "offline" uses a local mock of the API and no real quota at all.
-#   - "live" makes exactly ONE real call to certifieddata.io per run, with no API key.
-#     Anonymous calls are counted per session, not against any account, and each run
-#     starts a fresh session. Push events do not run this workflow.
+#   - "live-auth" sends a bogus API key and expects a 401. No certificate, no quota.
+#   - "live" certifies one unique file with the CERTIFIEDDATA_API_KEY repo secret.
+#     It is skipped (with a notice) when the secret is not set. Anonymous calls are
+#     not used: GitHub runners share IPs and anonymous quota is per network.
 on:
   pull_request:
   workflow_dispatch:
@@ -55,21 +56,48 @@ jobs:
       - name: Check hard paywall failed
         run: test "${{ steps.hard.outcome }}" = failure
 
-  live:
+  live-auth:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build a unique fixture
+      - name: Bogus key is rejected (no certificate issued)
+        id: bogus
+        continue-on-error: true
+        uses: ./
+        with:
+          file: tests/fixtures/hello.json
+          api-key: cdp_test_not_a_real_key
+      - name: Check 401 handling
         run: |
-          printf '{"repository":"%s","run_id":"%s","sha":"%s","purpose":"action self-test"}\n' \
-            "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_SHA" > "$RUNNER_TEMP/selftest.json"
+          test "${{ steps.bogus.outcome }}" = failure
+          test "${{ steps.bogus.outputs.status }}" = error
+          test -z "${{ steps.bogus.outputs.certificate-id }}"
+
+  live:
+    runs-on: ubuntu-latest
+    env:
+      HAS_KEY: ${{ secrets.CERTIFIEDDATA_API_KEY != '' }}
+    steps:
+      - name: Skip without a key
+        if: env.HAS_KEY != 'true'
+        run: echo "::notice title=Live self-test skipped::Add a CERTIFIEDDATA_API_KEY repository secret to run the live certification test."
+      - uses: actions/checkout@v4
+        if: env.HAS_KEY == 'true'
+      - name: Build a unique fixture
+        if: env.HAS_KEY == 'true'
+        run: |
+          printf '{"repository":"%s","run_id":"%s","attempt":"%s","sha":"%s","purpose":"action self-test"}\n' \
+            "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" > "$RUNNER_TEMP/selftest.json"
       - name: Certify against certifieddata.io
+        if: env.HAS_KEY == 'true'
         id: certify
         uses: ./
         with:
           file: ${{ runner.temp }}/selftest.json
           filename: self-test.json
+          api-key: ${{ secrets.CERTIFIEDDATA_API_KEY }}
       - name: Check outputs and verify page
+        if: env.HAS_KEY == 'true'
         env:
           CERT_ID: ${{ steps.certify.outputs.certificate-id }}
           VERIFY_URL: ${{ steps.certify.outputs.verify-url }}

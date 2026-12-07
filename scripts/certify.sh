@@ -9,6 +9,8 @@ set -uo pipefail
 
 MAX_BYTES=5000000
 UPGRADE_URL="https://certifieddata.io/pricing"
+KEYS_URL="https://certifieddata.io/dashboard/cdp/api-keys"
+KEY_HINT="Create a free account, verify your email, create an API key at $KEYS_URL and pass it as api-key: \${{ secrets.CERTIFIEDDATA_API_KEY }} (3 free notarizations per account)."
 API_URL="${CD_API_URL:-https://certifieddata.io}"
 API_URL="${API_URL%/}"
 OUT="${GITHUB_OUTPUT:-/dev/null}"
@@ -64,21 +66,29 @@ if [ -n "${CD_API_KEY:-}" ]; then
   printf 'header = "Authorization: Bearer %s"\n' "$CD_API_KEY" >> "$CFG"
 fi
 
+REPO_HEADER=()
+if [ -n "${GITHUB_REPOSITORY:-}" ]; then
+  REPO_HEADER=(-H "X-CertifiedData-Repo: ${GITHUB_REPOSITORY}")
+fi
+
 # Retry only when the connection could not be made (curl exit 6/7), never after the
 # request may have reached the server, so a retry cannot issue a second certificate.
+# HTTP 409 (identical request still processing) is also safe to retry: the service
+# returns the same certificate for identical content instead of issuing a new one.
 HTTP=""
-for attempt in 1 2 3; do
+for attempt in 1 2 3 4; do
   HTTP=$(curl -sS -o "$RESP" -w '%{http_code}' --max-time 60 --connect-timeout 15 \
     -X POST "$API_URL/api/notary/certify" \
     -H 'Content-Type: application/json' \
     -H 'Accept: application/json' \
     -H 'User-Agent: certifieddata-manifest-examples-action/1' \
-    -b "$JAR" -c "$JAR" \
+    -b "$JAR" -c "$JAR" ${REPO_HEADER[@]+"${REPO_HEADER[@]}"} \
     -K "$CFG" --data-binary "@$BODY" 2>"$TMP/certifieddata-curl.err")
   RC=$?
+  if [ "$RC" -eq 0 ] && [ "$HTTP" = "409" ] && [ "$attempt" -lt 4 ]; then sleep "${CD_RETRY_SLEEP:-5}"; continue; fi
   if [ "$RC" -eq 0 ]; then break; fi
   if [ "$RC" -eq 6 ] || [ "$RC" -eq 7 ]; then
-    [ "$attempt" -lt 3 ] && { sleep $((attempt * 2)); continue; }
+    [ "$attempt" -lt 4 ] && { sleep $((attempt * 2)); continue; }
   fi
   fail "Network error calling $API_URL (curl exit $RC): $(tr '\n' ' ' < "$TMP/certifieddata-curl.err")"
 done
@@ -96,6 +106,8 @@ case "$HTTP" in
     emit verify-url "$VERIFY_URL"
     emit artifact-hash "$HASH"
     emit status certified
+    DEDUP=$(jq -r '.deduplicated // false' "$RESP" 2>/dev/null || echo false)
+    [ "$DEDUP" = "true" ] && echo "Identical content was already certified; returning the existing certificate (no quota used)."
     echo "Certified $NAME"
     echo "  certificate-id: $CERT_ID"
     echo "  verify-url:     $VERIFY_URL"
@@ -112,7 +124,11 @@ case "$HTTP" in
     ;;
   402)
     emit status paywall
-    MSG="CertifiedData free notarizations are used up. Add credit ($UPGRADE_URL): \$5 per notarization or 5 for \$15."
+    if [ "$ERR_CODE" = "anonymous_limit_reached" ]; then
+      MSG="Anonymous notarizations from this network are used up (CI runners share IPs). $KEY_HINT"
+    else
+      MSG="Your free notarizations are used up. Add credit at $UPGRADE_URL: \$5 per notarization or 5 for \$15."
+    fi
     if [ "$FAIL_ON_PAYWALL" = "false" ]; then
       echo "::warning title=CertifiedData paywall::$MSG No certificate was issued."
       exit 0
@@ -120,9 +136,20 @@ case "$HTTP" in
     echo "::error title=CertifiedData paywall::$MSG"
     exit 1
     ;;
+  401) fail "The API key was rejected (HTTP 401). Check the CERTIFIEDDATA_API_KEY secret, or create a new key at $KEYS_URL." ;;
+  403)
+    if [ "$ERR_CODE" = "email_unverified" ]; then
+      fail "Verify your CertifiedData account email to unlock the 3 free notarizations, or buy credits at $UPGRADE_URL."
+    fi
+    fail "Not allowed (HTTP 403${ERR_CODE:+, $ERR_CODE}): ${ERR_MSG:-forbidden}"
+    ;;
+  409) fail "An identical request is still processing. Re-run the step to receive its certificate." ;;
   413) fail "The service rejected the file as too large (HTTP 413). The notary limit is 5 MB." ;;
   400) fail "The service rejected the request (HTTP 400${ERR_CODE:+, $ERR_CODE}): ${ERR_MSG:-bad request}" ;;
-  429) fail "Rate limited by the service (HTTP 429). Retry later." ;;
+  429)
+    RETRY=$(jq -r '.retry_after_seconds // empty' "$RESP" 2>/dev/null || true)
+    fail "Rate limited by the service (HTTP 429${ERR_CODE:+, $ERR_CODE})${RETRY:+; retry in ${RETRY}s}. Limits are per network, per account and per repository; certifying the same content again returns the existing certificate."
+    ;;
   5??) fail "CertifiedData service error (HTTP $HTTP${ERR_CODE:+, $ERR_CODE}): ${ERR_MSG:-try again shortly}. No certificate was issued." ;;
   *)   fail "Unexpected response (HTTP $HTTP${ERR_CODE:+, $ERR_CODE}): ${ERR_MSG:-no message}" ;;
 esac
