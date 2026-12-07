@@ -1,74 +1,98 @@
-# certifieddata-manifest-examples
+# CertifiedData Certify — GitHub Action
 
-Example **manifests** for CertifiedData's structured-intake certification mode. A manifest lets you certify a batch of artifacts, datasets, or pipeline outputs in a single signed submission — ideal for CI/CD, data pipelines, and publishing workflows.
+Notarize a file in CI and get a signed certificate with a public verify URL.
+[CertifiedData](https://certifieddata.io) issues an Ed25519-signed certificate bound to the SHA-256 of your file, and anyone can check it at the [public verifier](https://certifieddata.io/verify) without an account. The certificate is cryptographic evidence of what existed and when; it is not a regulatory certification or legal advice.
 
-> Manifest submission is a *mode* of the Dataset Generation pillar. Certification itself is the shared cryptographic layer across all three CertifiedData pillars. Every manifest-issued certificate is Ed25519-signed by the same root key used for Decision Ledger records and Agent Commerce receipts.
+```yaml
+- uses: certifieddata/certifieddata-manifest-examples@v1
+  id: certify
+  with:
+    file: manifest.json
+- run: echo "Verify at ${{ steps.certify.outputs.verify-url }}"
+```
 
-## What's here
+## Inputs
+
+| Input | Required | Default | Description |
+|---|---|---|---|
+| `file` | yes | | Path to a UTF-8 text file, up to 5 MB. A JSON manifest of your build or dataset works well. |
+| `api-key` | no | | Sent as `Authorization: Bearer`. Store it as a repository secret. Not needed to try the free notarizations (see Quota). |
+| `api-url` | no | `https://certifieddata.io` | Override for testing only. |
+| `filename` | no | the file's name | Artifact name recorded on the certificate. |
+| `fail-on-paywall` | no | `true` | When the free notarizations are used up, fail the step. Set `false` to emit a warning and continue. |
+
+## Outputs
+
+| Output | Description |
+|---|---|
+| `certificate-id` | ID of the issued certificate (empty if none was issued). |
+| `verify-url` | Public verify page, `https://certifieddata.io/verify/<id>`. |
+| `artifact-hash` | `sha256:<hex>` of the certified content, as returned by the service. |
+| `status` | `certified`, `paywall` or `error`. |
+
+## What the Action does
+
+It runs `POST https://certifieddata.io/api/notary/certify` with your file's text as JSON (`content`, `filename`) using `curl` and `jq`. It uses no third-party actions and needs no secrets for the free notarizations.
+
+Failures are explicit:
+
+* **Free notarizations used up (HTTP 402):** a clear error, or a warning with `fail-on-paywall: 'false'`, linking to [certifieddata.io/pricing](https://certifieddata.io/pricing).
+* **File over 5 MB, empty, missing or not valid UTF-8:** rejected before anything is sent. For binaries, certify a manifest that lists their SHA-256 hashes (see `examples/`).
+* **Network or server errors:** the step fails with the HTTP status and message. Only failed connections are retried, so a retry never issues a second certificate.
+
+## Pricing and quota
+
+Current public pricing is on [certifieddata.io/pricing](https://certifieddata.io/pricing):
+
+| Plan | Price |
+|---|---|
+| Free | First dataset certificate, public verification, 3 notarizations, Evidence Gap Check |
+| Certificate | $99 per additional certificate |
+| Notarization | $5 each, 5 for $15 |
+| [Evidence Pack](https://certifieddata.io/evidence-pack) | $2,500 fixed fee (10 business days, one AI decision workflow) |
+| Implementation Sprint | $12,500 fixed fee (about 30 days, one workflow) |
+| Evidence Ledger | $499 per month |
+
+The hosted service counts free notarizations per session for anonymous calls, and per account for signed-in users. A workflow run starts a new anonymous session and shares it across Action steps in the same job. Heavy or recurring use should move to paid notarizations.
+
+## Example workflow
+
+[`.github/workflows/certify-on-push.yml`](./.github/workflows/certify-on-push.yml) writes a manifest for a release (manual run; a tag trigger is included as a comment) and certifies it with the Action. [`.github/workflows/self-test.yml`](./.github/workflows/self-test.yml) tests the Action on pull requests with a local mock of the API plus one live call.
+
+## Verify a certificate
+
+* In a browser: open the `verify-url`.
+* Offline, with no trust in CertifiedData servers: `npx --package @certifieddata/verify cd-verify <certificate-id>` ([`certifieddata-public`](https://github.com/certifieddata/certifieddata-public)).
+
+## Manifest examples
+
+A manifest is a JSON document that describes artifacts by hash, sources and lineage. Certifying the manifest file binds those claims to a signed certificate.
 
 ```
 .
-├── schema/
-│   └── manifest.schema.json     # JSON Schema (Draft 2020-12) for a manifest
-├── examples/
-│   ├── single-dataset.json      # One artifact, one certificate
-│   ├── batch-artifacts.json     # Several artifacts certified in one submission
-│   └── pipeline-output.json     # Model + dataset + output bundle with lineage
-├── scripts/
-│   ├── validate.mjs             # Validate a manifest against the schema
-│   └── submit.sh                # cURL the public manifest endpoint
-└── .github/workflows/
-    └── certify-on-push.yml      # CI: certify artifacts on every push to main
+├── action.yml                 # the composite Action
+├── scripts/certify.sh         # what the Action runs (also usable locally)
+├── scripts/submit.sh          # certify any text file from your terminal
+├── scripts/validate.mjs       # validate a manifest against the schema
+├── schema/manifest.schema.json
+├── examples/                  # single-dataset, batch-artifacts, pipeline-output
+├── tests/                     # mock API + offline tests + fixtures
+└── .github/workflows/         # certify-on-push, self-test, security-scan
 ```
-
-## Quickstart
 
 ```bash
-# 1. Validate a manifest locally
-node scripts/validate.mjs examples/single-dataset.json
-
-# 2. Submit it
-./scripts/submit.sh examples/single-dataset.json
+node scripts/validate.mjs examples/single-dataset.json   # validate a manifest
+./scripts/submit.sh examples/single-dataset.json         # certify it (uses one free notarization)
 ```
 
-## Manifest shape
+A manifest has `manifest_version`, `issued_at` and `artifacts[]`; each artifact has an `artifact_type`, a `content_hash` (SHA-256 hex computed client-side) and optional `source_references`, `generation_metadata`, `lineage`, `policy_context` and `issuance_notes`. See [`schema/manifest.schema.json`](./schema/manifest.schema.json).
 
-A manifest is a JSON document containing:
+## More from CertifiedData
 
-* `manifest_version` — schema version you're targeting
-* `issued_at` — ISO 8601 timestamp you generated the manifest
-* `artifacts[]` — one or more artifact records, each with:
-  * `artifact_type` — `dataset`, `output`, `published-page`, `bundle`, or `custom`
-  * `content_hash` — SHA-256 hex of the artifact bytes (pre-computed client-side)
-  * `source_references[]` — input documents, model IDs, prompts, retrieval sources
-  * `generation_metadata` — algorithm, model version, parameters
-  * `lineage` — parent certificate IDs or upstream artifact references
-  * `policy_context` — optional Agent Commerce policy ID
-  * `issuance_notes` — free-form metadata
-
-See [`schema/manifest.schema.json`](./schema/manifest.schema.json) for the authoritative contract.
-
-## Submitting
-
-```bash
-curl -X POST https://certifieddata.io/api/manifest/certify \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer $CERTIFIEDDATA_API_KEY" \
-  --data-binary @examples/single-dataset.json
-```
-
-Response is a signed certificate bundle — one certificate per artifact in the manifest, each verifiable at `certifieddata.io/verify`.
-
-## CI: certify on every push
-
-[`.github/workflows/certify-on-push.yml`](./.github/workflows/certify-on-push.yml) shows a workflow that:
-
-1. Computes SHA-256 hashes of your release artifacts
-2. Builds a manifest referencing each hash
-3. Submits the manifest to CertifiedData
-4. Attaches the returned certificates to the GitHub release
-
-Drop it into any repo that ships versioned artifacts and get automatic, verifiable provenance on every release.
+* [Public verifier and toolkit](https://github.com/certifieddata/certifieddata-public): offline Ed25519 verification, SDK, PII scan CLI
+* [EU AI Act mapping](https://github.com/certifieddata/certifieddata-eu-ai-act-mapping): articles mapped to CertifiedData primitives
+* [Evidence Pack](https://certifieddata.io/evidence-pack) and [pricing](https://certifieddata.io/pricing)
+* Coverage of AI governance: [Synthetic Data News](https://syntheticdatanews.com), including the [EU AI Act guide](https://syntheticdatanews.com/ai-governance/eu-ai-act)
 
 ## License
 
