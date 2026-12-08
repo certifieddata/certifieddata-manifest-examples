@@ -51,8 +51,8 @@ jobs:
         uses: certifieddata/certifieddata-manifest-examples@v1
         with:
           file: manifest.json
-          # Free account key (3 free notarizations), stored as a repository secret.
-          api-key: ${{ secrets.CERTIFIEDDATA_API_KEY }}
+          # Account API key, stored as a repository secret. Either name works.
+          api-key: ${{ secrets.CERTIFIEDDATA_API_KEY || secrets.CERTIFIED_DATA_API_KEY }}
           # Free notarizations used up? Warn instead of failing the release:
           # fail-on-paywall: 'false'
 
