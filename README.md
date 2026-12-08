@@ -1,5 +1,7 @@
 # CertifiedData Certify — GitHub Action
 
+[![Available on GitHub Marketplace](https://img.shields.io/badge/GitHub%20Marketplace-CertifiedData%20Certify-blue?logo=github)](https://github.com/marketplace/actions/certifieddata-certify)
+
 Notarize a file in CI and get a signed certificate with a public verify URL.
 [CertifiedData](https://certifieddata.io) issues an Ed25519-signed certificate bound to the SHA-256 of your file, and anyone can check it at the [public verifier](https://certifieddata.io/verify) without an account. The certificate is cryptographic evidence of what existed and when; it is not a regulatory certification or legal advice.
 
