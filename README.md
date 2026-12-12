@@ -1,5 +1,10 @@
 # CertifiedData Certify — GitHub Action
 
+## Direction: open adoption and conformance
+
+This action helps developers attach independently verifiable evidence to artifacts in their existing CI workflows. Roadmap: make inputs, outputs, verification pointers and example workflows discoverable by developer tools and agents, with reproducible conformance tests and clear issuer/claim limitations. No new paid workflow is implied.
+
+
 [![Available on GitHub Marketplace](https://img.shields.io/badge/GitHub%20Marketplace-CertifiedData%20Certify-blue?logo=github)](https://github.com/marketplace/actions/certifieddata-certify)
 
 Notarize a file in CI and get a signed certificate with a public verify URL.
