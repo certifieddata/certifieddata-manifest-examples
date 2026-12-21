@@ -17,7 +17,7 @@ jobs:
   offline:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Shell tests against the mock API
         run: bash tests/run-local-tests.sh
       - name: Start mock API
@@ -59,7 +59,7 @@ jobs:
   live-auth:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Bogus key is rejected (no certificate issued)
         id: bogus
         continue-on-error: true
@@ -81,7 +81,7 @@ jobs:
       - name: Skip without a key
         if: env.HAS_KEY != 'true'
         run: echo "::notice title=Live self-test skipped::Add a CERTIFIEDDATA_API_KEY repository secret to run the live certification test."
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         if: env.HAS_KEY == 'true'
       - name: Build a unique fixture
         if: env.HAS_KEY == 'true'
