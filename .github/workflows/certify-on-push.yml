@@ -15,7 +15,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Build release artifacts
         run: |
@@ -48,7 +48,7 @@ jobs:
 
       - name: Certify the manifest
         id: certify
-        uses: certifieddata/certifieddata-manifest-examples@v1
+        uses: certifieddata/certifieddata-manifest-examples@114a0939de366a613467fddf09d730dbf00111ed # v1.0.1
         with:
           file: manifest.json
           # Account API key, stored as a repository secret. Either name works.
@@ -61,7 +61,7 @@ jobs:
           echo "Certificate: ${{ steps.certify.outputs.certificate-id }}"
           echo "Verify:      ${{ steps.certify.outputs.verify-url }}"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-manifest
           path: manifest.json
